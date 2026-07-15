@@ -2,6 +2,8 @@
 
 一个面向 NAS/Docker 的小米摄像头录像处理工具。它借鉴了 [hslr-s/xiaomi-camera-merge](https://github.com/hslr-s/xiaomi-camera-merge) 的“扫描小米录像片段，再用 ffmpeg 生成结果”的思路，但支持更多目录格式，并且默认优先生成体积很小的按天延时摄影。
 
+这个项目适合这类场景：小米摄像头录像按小时、按分钟、按设备目录不断堆积在 NAS 上，占用空间很快；你希望每天自动生成一个 10 秒左右的延时摄影，确认一天内发生过什么，然后删除超过保留天数的源文件。
+
 ## 功能
 
 - 自动识别多种小米摄像头录像目录格式
@@ -10,6 +12,20 @@
 - 可选把小时/分钟片段压缩合并成每日录像
 - Docker 一次性运行或常驻定时运行
 - 成功生成后可删除超过保留天数的源文件
+
+## 推荐用法
+
+大多数 NAS 用户建议只使用默认的 `timelapse` 模式：
+
+```bash
+MODE=timelapse
+FRAMES=30
+FPS=3
+DELETE_SOURCE=true
+KEEP_DAYS=15
+```
+
+也就是：每天抽 30 帧，按 3 FPS 生成大约 10 秒的延时摄影；输出成功后，只删除 15 天以前的源文件。
 
 ## 支持格式
 
@@ -37,8 +53,15 @@ OUTPUT_DIR/
 
 ## 快速运行
 
+先构建镜像：
+
 ```bash
 docker build -t xiaomi-camera-toolkit .
+```
+
+处理“设备 ID + 小时目录”的录像：
+
+```bash
 docker run --rm \
   -v /volume3/16TB/xiaomi_camera_videos:/data/input \
   -v /volume3/16TB/合并小米录像:/data/output \
@@ -48,7 +71,7 @@ docker run --rm \
   xiaomi-camera-toolkit
 ```
 
-处理扁平文件目录时，只需要换挂载路径：
+处理“扁平文件名”的录像时，只需要换输入挂载：
 
 ```bash
 docker run --rm \
@@ -59,6 +82,13 @@ docker run --rm \
 ```
 
 ## 常驻每日运行
+
+编辑 `docker-compose.yml` 里的两个挂载路径：
+
+- `/data/input`：小米摄像头源录像目录
+- `/data/output`：合并/延时摄影输出目录
+
+然后启动：
 
 ```bash
 docker compose up -d --build
@@ -96,6 +126,8 @@ docker compose down
 | `OVERWRITE` | `false` | 是否覆盖已有有效输出 |
 | `DRY_RUN` | `false` | 只打印计划，不真正生成或删除 |
 
+更多说明见 [docs/配置说明.md](docs/配置说明.md)。
+
 ## 延时摄影抽帧策略
 
 一天会被完整覆盖，但白天权重更高：
@@ -108,7 +140,9 @@ docker compose down
 
 ## 日录像合并
 
-`MODE=merge-day` 或 `MODE=both` 会把一天的视频片段压成一个 `日期录像/YYYYMM/YYYYMMDD.mp4`。这个模式需要完整转码，速度取决于 NAS/CPU/硬盘 I/O，通常会比延时摄影慢很多。
+`MODE=merge-day` 或 `MODE=both` 会把一天的视频片段压成一个 `日期录像/YYYYMM/YYYYMMDD.mp4`。
+
+注意：这个模式需要完整转码，速度取决于 NAS/CPU/硬盘 I/O，通常会比延时摄影慢很多。如果你的录像量很大，建议优先只保留 `MODE=timelapse`。
 
 ## 安全删除逻辑
 
@@ -121,6 +155,12 @@ docker compose down
 ```bash
 PYTHONPATH=. python3 -m unittest discover -s tests
 ```
+
+## 文档
+
+- [NAS 部署指南](docs/NAS部署指南.md)
+- [配置说明](docs/配置说明.md)
+- [常见问题](docs/常见问题.md)
 
 ## 发布到 GitHub
 
