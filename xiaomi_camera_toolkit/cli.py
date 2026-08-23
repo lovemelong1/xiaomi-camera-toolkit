@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .cleanup import can_delete_day, delete_sources, remove_empty_dirs
+from .ffmpeg import valid_video
 from .formats import group_by_day, scan_segments
 from .merge import build_daily_video
 from .timelapse import build_timelapse
@@ -29,6 +30,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--interval-days", type=int, default=int(os.getenv("INTERVAL_DAYS", "1")))
     p.add_argument("--target-day", default=os.getenv("TARGET_DAY"))
     p.add_argument("--target-lag-days", type=int, default=int(os.getenv("TARGET_LAG_DAYS", "1")))
+    p.add_argument("--backfill-days", type=int, default=int(os.getenv("BACKFILL_DAYS", "7")))
     p.add_argument("--frames", type=int, default=int(os.getenv("FRAMES", "30")))
     p.add_argument("--fps", type=int, default=int(os.getenv("FPS", "3")))
     p.add_argument("--width", type=int, default=int(os.getenv("WIDTH", "1280")))
@@ -48,21 +50,44 @@ def run_once(args: argparse.Namespace) -> int:
     grouped = group_by_day(segments)
     all_days = list(grouped)
     target_day_label = args.target_day
+    def output_for(day: str) -> Path:
+        return output_root / "延时摄影" / day[:6] / f"{day}.mp4"
+
+    def source_is_newer(day: str) -> bool:
+        output = output_for(day)
+        if not output.exists():
+            return True
+        try:
+            newest = max(segment.path.stat().st_mtime for segment in grouped[day])
+            return newest > output.stat().st_mtime + 60
+        except Exception:
+            return False
+
     if args.target_day:
         process_days = [args.target_day] if args.target_day in grouped else []
     elif args.run_mode == "scheduler":
         target_day_label = (datetime.now() - timedelta(days=args.target_lag_days)).strftime("%Y%m%d")
-        process_days = [target_day_label] if target_day_label in grouped else []
+        start_day = (
+            datetime.strptime(target_day_label, "%Y%m%d") - timedelta(days=max(args.backfill_days - 1, 0))
+        ).strftime("%Y%m%d")
+        process_days = []
+        for day in all_days:
+            if day < start_day or day > target_day_label:
+                continue
+            output = output_for(day)
+            if not valid_video(output) or source_is_newer(day):
+                process_days.append(day)
     else:
         process_days = all_days
 
     print(
         f"found {len(segments)} segments in {len(grouped)} days; "
-        f"target_day={target_day_label or 'all'} process_days={len(process_days)}",
+        f"target_day={target_day_label or 'all'} backfill_days={args.backfill_days} "
+        f"process_days={len(process_days)}",
         flush=True,
     )
     if target_day_label and not process_days:
-        print(f"no source files for target_day={target_day_label}", flush=True)
+        print(f"no days to process for target_day={target_day_label}", flush=True)
 
     success_days: set[str] = set()
     for day in process_days:
@@ -94,7 +119,7 @@ def run_once(args: argparse.Namespace) -> int:
     cleanup_days = set(success_days)
     if args.delete_source:
         for day in all_days:
-            output = output_root / "延时摄影" / day[:6] / f"{day}.mp4"
+            output = output_for(day)
             if can_delete_day(day, args.keep_days) and output.exists():
                 cleanup_days.add(day)
         for day in sorted(cleanup_days):

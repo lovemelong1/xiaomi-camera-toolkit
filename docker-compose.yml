@@ -11,6 +11,7 @@ services:
       SCHEDULE_TIME: "03:00"
       INTERVAL_DAYS: "1"
       TARGET_LAG_DAYS: "1"
+      BACKFILL_DAYS: "7"
       FRAMES: "30"
       FPS: "3"
       WIDTH: "1280"
