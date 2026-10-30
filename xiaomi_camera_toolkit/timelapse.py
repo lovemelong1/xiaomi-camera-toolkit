@@ -41,45 +41,33 @@ def _distance(segment: Segment, target: datetime) -> float:
 
 
 def _candidates(segments: list[Segment], target: datetime, max_gap_seconds: float) -> list[Segment]:
+    # Only the first frame of a segment is used (seeking inside Xiaomi's fragmented
+    # MP4s is slow or fails on older ffmpeg), so rank by how close each segment starts.
     near = [segment for segment in segments if _distance(segment, target) <= max_gap_seconds]
-    return sorted(near, key=lambda segment: (_distance(segment, target), segment.start))
+    return sorted(near, key=lambda segment: abs((segment.start - target).total_seconds()))
 
 
-def _offset(segment: Segment, target: datetime) -> float:
-    offset = max((target - segment.start).total_seconds(), 0)
-    if segment.end:
-        offset = min(offset, max((segment.end - segment.start).total_seconds() - 1, 0))
-    return offset
-
-
-def _extract_frame(segment: Segment, offset: float, output: Path, dry_run: bool = False) -> bool:
-    # Seek to the target moment inside the segment; fall back to its first frame
-    # when the file is shorter than its name suggests or the seek fails.
-    for seek in ([offset, 0] if offset > 0 else [0]):
-        args = [
-            "ffmpeg",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-ss",
-            f"{seek:.1f}",
-            "-i",
-            str(segment.path),
-            "-frames:v",
-            "1",
-            "-q:v",
-            "4",
-            str(output),
-        ]
-        try:
-            output.unlink(missing_ok=True)
-            run_command(args, dry_run=dry_run)
-            if dry_run or (output.exists() and output.stat().st_size >= 1024):
-                return True
-        except Exception as exc:
-            print(f"skip bad segment: {segment.path} ({exc})", flush=True)
-    return False
+def _extract_frame(segment: Segment, output: Path, dry_run: bool = False) -> bool:
+    args = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(segment.path),
+        "-frames:v",
+        "1",
+        "-q:v",
+        "4",
+        str(output),
+    ]
+    try:
+        run_command(args, dry_run=dry_run)
+        return dry_run or (output.exists() and output.stat().st_size >= 1024)
+    except Exception as exc:
+        print(f"skip bad segment: {segment.path} ({exc})", flush=True)
+        return False
 
 
 def build_timelapse(
@@ -104,17 +92,15 @@ def build_timelapse(
     tmp = Path(tempfile.mkdtemp(prefix=f"xiaomi-{day}-"))
     try:
         made = 0
-        used: set[tuple[str, int]] = set()
+        used: set[Path] = set()
         for target in weighted_targets(day, frames):
             # No footage near this moment: skip the frame instead of repeating another time of day.
             for segment in _candidates(segments, target, max_gap_minutes * 60)[:max_frame_attempts]:
-                offset = _offset(segment, target)
-                key = (str(segment.path), round(offset / 30))
-                if key in used:
+                if segment.path in used:
                     continue
                 frame = tmp / f"frame_{made + 1:04d}.jpg"
-                if _extract_frame(segment, offset, frame, dry_run=dry_run):
-                    used.add(key)
+                if _extract_frame(segment, frame, dry_run=dry_run):
+                    used.add(segment.path)
                     made += 1
                     break
         if made == 0:

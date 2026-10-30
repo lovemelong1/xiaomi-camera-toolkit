@@ -4,7 +4,7 @@ from unittest import TestCase, main
 from xiaomi_camera_toolkit.formats import parse_segment
 from datetime import datetime
 
-from xiaomi_camera_toolkit.timelapse import _candidates, _offset, weighted_targets
+from xiaomi_camera_toolkit.timelapse import _candidates, weighted_targets
 
 
 class FormatTests(TestCase):
@@ -33,12 +33,11 @@ class FormatTests(TestCase):
         self.assertLess(targets[0].hour, 6)
         self.assertGreaterEqual(targets[-1].hour, 18)
 
-    def test_candidates_skip_gaps_and_offset_seeks_into_segment(self):
-        segment = parse_segment(Path("/data/00_20260701100000_20260701101000.mp4"))
-        self.assertEqual(_candidates([segment], datetime(2026, 7, 1, 10, 5), 1200), [segment])
-        self.assertEqual(_candidates([segment], datetime(2026, 7, 1, 14, 0), 1200), [])
-        self.assertEqual(_offset(segment, datetime(2026, 7, 1, 10, 5)), 300)
-        self.assertEqual(_offset(segment, datetime(2026, 7, 1, 10, 20)), 599)
+    def test_candidates_skip_gaps_and_prefer_nearest_start(self):
+        a = parse_segment(Path("/data/00_20260701100000_20260701101000.mp4"))
+        b = parse_segment(Path("/data/00_20260701101000_20260701102000.mp4"))
+        self.assertEqual(_candidates([a, b], datetime(2026, 7, 1, 10, 9), 1200), [b, a])
+        self.assertEqual(_candidates([a, b], datetime(2026, 7, 1, 14, 0), 1200), [])
 
 
 if __name__ == "__main__":
