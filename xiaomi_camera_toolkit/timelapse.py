@@ -35,34 +35,51 @@ def weighted_targets(day: str, frames: int) -> list[datetime]:
 def _distance(segment: Segment, target: datetime) -> float:
     if segment.end and segment.start <= target <= segment.end:
         return 0
+    if segment.end and target > segment.end:
+        return (target - segment.end).total_seconds()
     return abs((segment.start - target).total_seconds())
 
 
-def _candidates(segments: list[Segment], target: datetime) -> list[Segment]:
-    return sorted(segments, key=lambda segment: (_distance(segment, target), segment.start))
+def _candidates(segments: list[Segment], target: datetime, max_gap_seconds: float) -> list[Segment]:
+    near = [segment for segment in segments if _distance(segment, target) <= max_gap_seconds]
+    return sorted(near, key=lambda segment: (_distance(segment, target), segment.start))
 
 
-def _extract_frame(segment: Segment, output: Path, dry_run: bool = False) -> bool:
-    args = [
-        "ffmpeg",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-i",
-        str(segment.path),
-        "-frames:v",
-        "1",
-        "-q:v",
-        "4",
-        str(output),
-    ]
-    try:
-        run_command(args, dry_run=dry_run)
-        return dry_run or output.exists()
-    except Exception as exc:
-        print(f"skip bad segment: {segment.path} ({exc})", flush=True)
-        return False
+def _offset(segment: Segment, target: datetime) -> float:
+    offset = max((target - segment.start).total_seconds(), 0)
+    if segment.end:
+        offset = min(offset, max((segment.end - segment.start).total_seconds() - 1, 0))
+    return offset
+
+
+def _extract_frame(segment: Segment, offset: float, output: Path, dry_run: bool = False) -> bool:
+    # Seek to the target moment inside the segment; fall back to its first frame
+    # when the file is shorter than its name suggests or the seek fails.
+    for seek in ([offset, 0] if offset > 0 else [0]):
+        args = [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-ss",
+            f"{seek:.1f}",
+            "-i",
+            str(segment.path),
+            "-frames:v",
+            "1",
+            "-q:v",
+            "4",
+            str(output),
+        ]
+        try:
+            output.unlink(missing_ok=True)
+            run_command(args, dry_run=dry_run)
+            if dry_run or (output.exists() and output.stat().st_size >= 1024):
+                return True
+        except Exception as exc:
+            print(f"skip bad segment: {segment.path} ({exc})", flush=True)
+    return False
 
 
 def build_timelapse(
@@ -75,6 +92,7 @@ def build_timelapse(
     overwrite: bool = False,
     dry_run: bool = False,
     max_frame_attempts: int = 8,
+    max_gap_minutes: int = 20,
 ) -> Path | None:
     month = day[:6]
     output = output_root / "延时摄影" / month / f"{day}.mp4"
@@ -86,10 +104,17 @@ def build_timelapse(
     tmp = Path(tempfile.mkdtemp(prefix=f"xiaomi-{day}-"))
     try:
         made = 0
-        for index, target in enumerate(weighted_targets(day, frames), start=1):
-            frame = tmp / f"frame_{index:04d}.jpg"
-            for segment in _candidates(segments, target)[:max_frame_attempts]:
-                if _extract_frame(segment, frame, dry_run=dry_run):
+        used: set[tuple[str, int]] = set()
+        for target in weighted_targets(day, frames):
+            # No footage near this moment: skip the frame instead of repeating another time of day.
+            for segment in _candidates(segments, target, max_gap_minutes * 60)[:max_frame_attempts]:
+                offset = _offset(segment, target)
+                key = (str(segment.path), round(offset / 30))
+                if key in used:
+                    continue
+                frame = tmp / f"frame_{made + 1:04d}.jpg"
+                if _extract_frame(segment, offset, frame, dry_run=dry_run):
+                    used.add(key)
                     made += 1
                     break
         if made == 0:

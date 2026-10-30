@@ -32,7 +32,7 @@ def ffprobe_duration(path: Path) -> float:
     return float(data.get("format", {}).get("duration") or 0)
 
 
-def valid_video(path: Path, min_seconds: float = 1.0) -> bool:
+def valid_video(path: Path, min_seconds: float = 0.1) -> bool:
     if not path.exists() or path.stat().st_size < 1024:
         return False
     try:

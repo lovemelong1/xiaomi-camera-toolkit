@@ -31,6 +31,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--target-day", default=os.getenv("TARGET_DAY"))
     p.add_argument("--target-lag-days", type=int, default=int(os.getenv("TARGET_LAG_DAYS", "1")))
     p.add_argument("--backfill-days", type=int, default=int(os.getenv("BACKFILL_DAYS", "7")))
+    p.add_argument("--settle-days", type=int, default=int(os.getenv("SETTLE_DAYS", "3")))
+    p.add_argument("--max-gap-minutes", type=int, default=int(os.getenv("MAX_GAP_MIN", "20")))
     p.add_argument("--frames", type=int, default=int(os.getenv("FRAMES", "30")))
     p.add_argument("--fps", type=int, default=int(os.getenv("FPS", "3")))
     p.add_argument("--width", type=int, default=int(os.getenv("WIDTH", "1280")))
@@ -63,6 +65,15 @@ def run_once(args: argparse.Namespace) -> int:
         except Exception:
             return False
 
+    def day_complete(day: str) -> bool:
+        next_day = datetime.strptime(day, "%Y%m%d") + timedelta(days=1)
+        last = max((segment.end or segment.start) for segment in grouped[day])
+        return last >= next_day - timedelta(minutes=15)
+
+    def day_settled(day: str) -> bool:
+        return datetime.strptime(day, "%Y%m%d") + timedelta(days=1 + args.settle_days) <= datetime.now()
+
+    rebuild_days: set[str] = set()
     if args.target_day:
         process_days = [args.target_day] if args.target_day in grouped else []
     elif args.run_mode == "scheduler":
@@ -75,8 +86,15 @@ def run_once(args: argparse.Namespace) -> int:
             if day < start_day or day > target_day_label:
                 continue
             output = output_for(day)
-            if not valid_video(output) or source_is_newer(day):
-                process_days.append(day)
+            if valid_video(output) and not source_is_newer(day):
+                continue
+            # Recordings often sync late: wait for a full day unless it is already old.
+            if not day_complete(day) and not day_settled(day):
+                print(f"wait {day}: recordings incomplete", flush=True)
+                continue
+            if valid_video(output):
+                rebuild_days.add(day)
+            process_days.append(day)
     else:
         process_days = all_days
 
@@ -101,8 +119,9 @@ def run_once(args: argparse.Namespace) -> int:
                 frames=args.frames,
                 fps=args.fps,
                 width=args.width,
-                overwrite=args.overwrite,
+                overwrite=args.overwrite or day in rebuild_days,
                 dry_run=args.dry_run,
+                max_gap_minutes=args.max_gap_minutes,
             ) is not None and ok
         if args.mode in {"merge-day", "both"}:
             ok = build_daily_video(

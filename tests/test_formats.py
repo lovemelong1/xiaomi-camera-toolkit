@@ -2,7 +2,9 @@ from pathlib import Path
 from unittest import TestCase, main
 
 from xiaomi_camera_toolkit.formats import parse_segment
-from xiaomi_camera_toolkit.timelapse import weighted_targets
+from datetime import datetime
+
+from xiaomi_camera_toolkit.timelapse import _candidates, _offset, weighted_targets
 
 
 class FormatTests(TestCase):
@@ -30,6 +32,13 @@ class FormatTests(TestCase):
         self.assertEqual(len(targets), 30)
         self.assertLess(targets[0].hour, 6)
         self.assertGreaterEqual(targets[-1].hour, 18)
+
+    def test_candidates_skip_gaps_and_offset_seeks_into_segment(self):
+        segment = parse_segment(Path("/data/00_20260701100000_20260701101000.mp4"))
+        self.assertEqual(_candidates([segment], datetime(2026, 7, 1, 10, 5), 1200), [segment])
+        self.assertEqual(_candidates([segment], datetime(2026, 7, 1, 14, 0), 1200), [])
+        self.assertEqual(_offset(segment, datetime(2026, 7, 1, 10, 5)), 300)
+        self.assertEqual(_offset(segment, datetime(2026, 7, 1, 10, 20)), 599)
 
 
 if __name__ == "__main__":
