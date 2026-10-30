@@ -29,7 +29,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--schedule-time", default=os.getenv("SCHEDULE_TIME", "03:00"))
     p.add_argument("--interval-days", type=int, default=int(os.getenv("INTERVAL_DAYS", "1")))
     p.add_argument("--target-day", default=os.getenv("TARGET_DAY"))
-    p.add_argument("--target-lag-days", type=int, default=int(os.getenv("TARGET_LAG_DAYS", "1")))
+    p.add_argument("--target-lag-days", type=int, default=int(os.getenv("TARGET_LAG_DAYS", "2")))
     p.add_argument("--backfill-days", type=int, default=int(os.getenv("BACKFILL_DAYS", "7")))
     p.add_argument("--settle-days", type=int, default=int(os.getenv("SETTLE_DAYS", "3")))
     p.add_argument("--max-gap-minutes", type=int, default=int(os.getenv("MAX_GAP_MIN", "20")))

@@ -10,7 +10,7 @@ services:
       RUN_MODE: scheduler
       SCHEDULE_TIME: "03:00"
       INTERVAL_DAYS: "1"
-      TARGET_LAG_DAYS: "1"
+      TARGET_LAG_DAYS: "2"
       BACKFILL_DAYS: "7"
       FRAMES: "30"
       FPS: "3"
