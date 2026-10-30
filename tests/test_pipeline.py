@@ -13,14 +13,17 @@ from xiaomi_camera_toolkit.timelapse import FRAMES_TAG, SMOOTH_TAG
 HAS_FFMPEG = shutil.which("ffmpeg") and shutil.which("ffprobe")
 
 
-def make_clip(path: Path, seconds: int = 6) -> None:
-    # 20fps with a keyframe every 2s, plus A-law audio like the cameras record.
+def make_clip(path: Path, seconds: int = 6, video: str = "libx264", audio: str = "pcm_alaw") -> None:
+    # 20fps with a keyframe every 2s. Real cameras record H.264 or HEVC with A-law (older models)
+    # or Opus (newer models) audio.
     path.parent.mkdir(parents=True, exist_ok=True)
+    rate = "48000" if audio == "libopus" else "8000"
+    keyframes = ["-x265-params", "keyint=40:min-keyint=40:log-level=error"] if video == "libx265" else ["-g", "40"]
     subprocess.run(
         [
             "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"testsrc=size=640x360:rate=20:duration={seconds}",
-            "-f", "lavfi", "-i", f"sine=duration={seconds}:sample_rate=8000", "-c:v", "libx264", "-g", "40",
-            "-pix_fmt", "yuv420p", "-c:a", "pcm_alaw", "-f", "mov", str(path),
+            "-f", "lavfi", "-i", f"sine=duration={seconds}:sample_rate={rate}", "-c:v", video, *keyframes,
+            "-pix_fmt", "yuv420p", "-c:a", audio, "-f", "mp4" if audio == "libopus" else "mov", str(path),
         ],
         check=True,
     )
@@ -44,7 +47,9 @@ class PipelineTests(TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_tool(self, *extra):
-        args = parser().parse_args(["--input", str(self.input), "--output", str(self.output), *extra])
+        args = parser().parse_args(
+            ["--input", str(self.input), "--output", str(self.output), "--min-age-minutes", "0", *extra]
+        )
         return run_once(args)
 
     def test_both_keyframe_smooth_per_camera(self):
@@ -81,6 +86,30 @@ class PipelineTests(TestCase):
         self.assertFalse((self.output / "日期录像" / "mac_b" / "202607" / "20260701.mp4").exists())
         parts = list((self.output / ".merge-work" / "mac_b" / "20260701").glob("*.mp4"))
         self.assertEqual(len(parts), 4)
+
+    def test_codecs_seen_on_real_cameras(self):
+        shutil.rmtree(self.input)
+        start = datetime(2026, 7, 1, 10)
+        for name, video, audio in [("hevc_opus", "libx265", "libopus"), ("hevc_alaw", "libx265", "pcm_alaw")]:
+            for i in range(2):
+                a, b = start + timedelta(minutes=10 * i), start + timedelta(minutes=10 * i, seconds=6)
+                make_clip(self.input / name / f"00_{a:%Y%m%d%H%M%S}_{b:%Y%m%d%H%M%S}.mp4", video=video, audio=audio)
+        for merge_mode in ("keyframe", "copy"):
+            out = self.tmp / f"out_{merge_mode}"
+            args = parser().parse_args(
+                ["--input", str(self.input), "--output", str(out), "--min-age-minutes", "0",
+                 "--mode", "merge-day", "--merge-mode", merge_mode]
+            )
+            run_once(args)
+            for name in ("hevc_opus", "hevc_alaw"):
+                daily = out / "日期录像" / name / "202607" / "20260701.mp4"
+                expected = 2 * 3 if merge_mode == "keyframe" else 2 * 6 * 20
+                self.assertEqual(frame_count(daily), expected, (merge_mode, name))
+
+    def test_files_still_being_written_are_left_alone(self):
+        args = parser().parse_args(["--input", str(self.input), "--output", str(self.output), "--mode", "timelapse"])
+        run_once(args)  # default MIN_AGE_MIN=30 and every clip was just written
+        self.assertFalse((self.output / "延时摄影").exists())
 
     def test_single_camera_uses_plain_layout_and_deletes_sources(self):
         shutil.rmtree(self.input / "mac_b")

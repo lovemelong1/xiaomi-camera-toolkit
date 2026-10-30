@@ -72,14 +72,19 @@ def parse_segment(path: Path, root: Path | None = None) -> Segment | None:
     return Segment(path=path, start=start, format_name="minute_epoch", camera=_camera(parent, root))
 
 
+def _skip_dir(name: str) -> bool:
+    # Hidden folders, Synology thumbnails (@eaDir) and recycle bins (#recycle).
+    return name.startswith((".", "@", "#"))
+
+
 def scan_segments(root: Path, exclude: Path | None = None) -> list[Segment]:
-    """Find every supported segment under root. Hidden folders and `exclude` (an output folder inside the input) are skipped."""
+    """Find every supported segment under root. System folders and `exclude` (an output folder inside the input) are skipped."""
     segments: list[Segment] = []
     exclude_real = os.path.realpath(exclude) if exclude else None
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(
             d for d in dirnames
-            if not d.startswith(".") and os.path.realpath(os.path.join(dirpath, d)) != exclude_real
+            if not _skip_dir(d) and os.path.realpath(os.path.join(dirpath, d)) != exclude_real
         )
         for filename in filenames:
             if not filename.lower().endswith(".mp4") or filename.startswith("."):

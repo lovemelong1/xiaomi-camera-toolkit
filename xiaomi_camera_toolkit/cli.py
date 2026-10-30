@@ -46,6 +46,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--backfill-days", type=int, default=int(os.getenv("BACKFILL_DAYS", "7")))
     p.add_argument("--settle-days", type=int, default=int(os.getenv("SETTLE_DAYS", "3")))
     p.add_argument("--max-gap-minutes", type=int, default=int(os.getenv("MAX_GAP_MIN", "20")))
+    p.add_argument("--min-age-minutes", type=int, default=int(os.getenv("MIN_AGE_MIN", "30")))
     p.add_argument("--frames", type=int, default=int(os.getenv("FRAMES", "30")))
     p.add_argument("--fps", type=int, default=int(os.getenv("FPS", "3")))
     p.add_argument("--width", type=int, default=int(os.getenv("WIDTH", "1280")))
@@ -65,6 +66,13 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--overwrite", action="store_true", default=env_bool("OVERWRITE", False))
     p.add_argument("--dry-run", action="store_true", default=env_bool("DRY_RUN", False))
     return p
+
+
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return time.time()
 
 
 def _lock(output_root: Path):
@@ -94,6 +102,13 @@ def run_once(args: argparse.Namespace) -> int:
             return 0
 
     segments = scan_segments(input_root, exclude=output_root)
+    # The camera may still be writing its newest files; leave them for a later run.
+    if args.min_age_minutes > 0:
+        cutoff = time.time() - args.min_age_minutes * 60
+        fresh = [segment for segment in segments if _mtime(segment.path) > cutoff]
+        if fresh:
+            print(f"skip {len(fresh)} files modified in the last {args.min_age_minutes} minutes", flush=True)
+            segments = [segment for segment in segments if _mtime(segment.path) <= cutoff]
     groups = group_by_camera_day(segments)
     cameras = sorted({camera for camera, _ in groups})
     # One camera keeps the plain layout; several get one sub-folder each so their days never mix.

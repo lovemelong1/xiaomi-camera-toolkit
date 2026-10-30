@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 
-from .ffmpeg import FFMPEG, ffprobe_duration, low_priority, run_command, valid_video
+from .ffmpeg import FFMPEG, ffprobe_duration, frame_count, low_priority, run_command, valid_video
 from .models import Segment
 
 MERGE_MODES = ("keyframe", "encode", "copy")
@@ -16,12 +16,14 @@ MAX_FAIL_RATIO = 0.1
 def part_args(src: Path, part: Path, mode: str, width: int, crf: int, fps: int) -> list[str]:
     head = [*low_priority(), FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-nostdin"]
     encode = ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf), "-pix_fmt", "yuv420p"]
-    if mode == "keyframe":
+    if mode in ("keyframe", "keyframe-decoder"):
         # Decode only keyframes (one every ~6s on Xiaomi cameras): decoding every 4K HEVC frame
         # is far too slow for low-power NAS CPUs, and keyframes still show all activity.
-        # -discard drops non-keyframes in the demuxer as well, so they are never read or parsed.
+        # -discard drops non-keyframes in the demuxer as well, so they are never read or parsed;
+        # "keyframe-decoder" leaves that to the decoder, for files whose keyframe flags the demuxer misses.
+        demux = ["-discard", "nokey"] if mode == "keyframe" else []
         return [
-            *head, "-discard", "nokey", "-skip_frame", "nokey", "-i", str(src), "-map", "0:v:0",
+            *head, *demux, "-skip_frame", "nokey", "-i", str(src), "-map", "0:v:0",
             "-vf", f"scale={width}:-2,setpts=N/{fps}/TB", "-r", str(fps), *encode, "-an", str(part),
         ]
     # Full re-encode at real speed. Xiaomi records pcm_alaw audio, which MP4 cannot hold: convert to AAC.
@@ -35,16 +37,18 @@ def _encode_part(src: Path, part: Path, mode: str, width: int, crf: int, fps: in
     if part.exists() and part.stat().st_size >= 1024:
         return True
     tmp = part.with_suffix(".tmp.mp4")
-    try:
-        run_command(part_args(src, tmp, mode, width, crf, fps))
-    except Exception as exc:
-        print(f"skip bad segment: {src} ({exc})", flush=True)
+    attempts = [mode, "keyframe-decoder"] if mode == "keyframe" else [mode]
+    for attempt in attempts:
+        try:
+            run_command(part_args(src, tmp, attempt, width, crf, fps))
+        except Exception as exc:
+            print(f"segment failed ({attempt}): {src} ({exc})", flush=True)
+        # An exit code of 0 with no video in it also counts as a failure.
+        if tmp.exists() and tmp.stat().st_size >= 1024 and frame_count(tmp) > 0:
+            tmp.replace(part)
+            return True
         tmp.unlink(missing_ok=True)
-        return False
-    if tmp.exists() and tmp.stat().st_size >= 1024:
-        tmp.replace(part)
-        return True
-    tmp.unlink(missing_ok=True)
+    print(f"skip bad segment: {src}", flush=True)
     return False
 
 
