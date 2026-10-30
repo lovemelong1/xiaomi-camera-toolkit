@@ -1,107 +1,86 @@
 # NAS 部署指南
 
-这份文档以群晖/普通 Docker NAS 为例，说明如何部署 `xiaomi-camera-toolkit`。
+以群晖或其他能跑 Docker 的 NAS 为例。
 
-## 目录规划
+## 1. 找到录像目录
 
-推荐准备两个目录：
-
-```text
-/volume3/16TB/xiaomi_camera_videos       # 小米摄像头源录像
-/volume3/16TB/合并小米录像                # 输出目录
-```
-
-输出目录会自动生成：
+小米摄像头存到 NAS 后，常见的目录是下面几种之一：
 
 ```text
-/volume3/16TB/合并小米录像/
-  延时摄影/
-    202607/
-      20260701.mp4
-  日期录像/
-    202607/
-      20260701.mp4
+/volume1/xiaomi/XiaomiCamera_00_<SN>/00_20260701000514_20260701001718.mp4
+/volume1/xiaomi/XiaomiCamera_01_<SN>/0/00_….mp4          # 双通道
+/volume1/xiaomi/xiaomi_camera_videos/<MAC>/2026070110/00M43S_1782871243.mp4
 ```
 
-## docker compose 部署
+把 `INPUT_DIR` 挂到录像目录本身，或者它的上一级（这样多台摄像头可以一起处理）。
 
-进入项目目录：
+## 2. 准备输出目录
 
-```bash
-cd xiaomi-camera-toolkit
+例如 `/volume1/xiaomi/合并小米录像`，运行后会自动生成：
+
+```text
+合并小米录像/
+  日期录像/202607/20260701.mp4      # 全天合并
+  延时摄影/202607/20260701.mp4      # 延时摄影
+  合并进度.txt
+  .merge-work/                       # 合并中间文件，做完自动清理
 ```
 
-按你的 NAS 路径修改 `docker-compose.yml`：
+多台摄像头时，`日期录像/`、`延时摄影/` 下面会再按摄像头分子文件夹。
+
+## 3. 修改 docker-compose.yml
 
 ```yaml
 volumes:
-  - /volume3/16TB/xiaomi_camera_videos:/data/input
-  - /volume3/16TB/合并小米录像:/data/output
+  - /volume1/xiaomi:/data/input
+  - /volume1/xiaomi/合并小米录像:/data/output
 ```
 
-启动：
+## 4. 先演练
 
 ```bash
-docker compose up -d --build
+docker compose build
+docker compose run --rm -e RUN_MODE=once -e DRY_RUN=true xiaomi-camera-toolkit
 ```
 
-查看日志：
+确认扫描到的摄像头、天数、输出路径没问题。
+
+## 5. 试做一天
 
 ```bash
+docker compose run --rm -e RUN_MODE=once -e TARGET_DAY=20260701 xiaomi-camera-toolkit
+```
+
+看看 `日期录像/`、`延时摄影/` 里的成品是否满意。
+
+## 6. 常驻运行
+
+```bash
+docker compose up -d
 docker logs -f xiaomi-camera-toolkit
 ```
 
-停止：
+默认每天 06:00 处理前一天，并回头检查最近 7 天。第一次常驻运行时，如果最近 7 天都还没处理过，会依次补上，时间会长一些。
+
+想一次性处理全部历史录像：
 
 ```bash
-docker compose down
+docker compose run --rm -e RUN_MODE=once xiaomi-camera-toolkit
 ```
 
-## 一次性运行
+## 7. 打开自动删除
 
-如果只想手动跑一次：
-
-```bash
-docker run --rm \
-  -v /volume3/16TB/xiaomi_camera_videos:/data/input \
-  -v /volume3/16TB/合并小米录像:/data/output \
-  -e MODE=timelapse \
-  -e DELETE_SOURCE=false \
-  xiaomi-camera-toolkit
-```
-
-确认输出没有问题后，再打开删除：
-
-```bash
-docker run --rm \
-  -v /volume3/16TB/xiaomi_camera_videos:/data/input \
-  -v /volume3/16TB/合并小米录像:/data/output \
-  -e MODE=timelapse \
-  -e DELETE_SOURCE=true \
-  -e KEEP_DAYS=15 \
-  xiaomi-camera-toolkit
-```
-
-## 推荐常驻配置
+确认成品没问题后，在 `docker-compose.yml` 里打开：
 
 ```yaml
-environment:
-  INPUT_DIR: /data/input
-  OUTPUT_DIR: /data/output
-  MODE: timelapse
-  RUN_MODE: scheduler
-  SCHEDULE_TIME: "03:00"
-  INTERVAL_DAYS: "1"
-  FRAMES: "30"
-  FPS: "3"
-  WIDTH: "1280"
-  DELETE_SOURCE: "true"
-  KEEP_DAYS: "15"
+DELETE_SOURCE: "true"
+KEEP_DAYS: "15"          # 源录像保留 15 天
+DAILY_KEEP_DAYS: "30"    # 全天合并保留 30 天；延时摄影很小，永久保留
 ```
 
-含义：
+## 低功耗 NAS 的建议
 
-- 每天 03:00 执行一次
-- 每天生成一个约 10 秒的延时摄影
-- 输出成功后删除 15 天以前的源文件
-- 最近 15 天源文件继续保留
+- 用默认的 `MERGE_MODE=keyframe`。4K HEVC 源，Celeron J1900 一天约 35 分钟。
+- `MERGE_WORKERS` 保持 2。4 核低功耗 CPU 开到 4 反而更慢。
+- ffmpeg 都以最低优先级运行，合并时 CPU 会显示满载，但不会卡住其他服务。
+- 不用 Docker、直接用 NAS 自带的 ffmpeg 时要注意版本：4.2 读不全小米的分片 MP4。可以下载 ffmpeg 静态版，用 `FFMPEG`、`FFPROBE` 指过去。

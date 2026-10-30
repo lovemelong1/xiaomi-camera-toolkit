@@ -1,7 +1,7 @@
 [project]
 name = "xiaomi-camera-toolkit"
-version = "0.1.0"
-description = "Multi-format Xiaomi camera timelapse and daily video Docker tool"
+version = "0.2.0"
+description = "Multi-format Xiaomi camera daily merge and timelapse Docker tool"
 requires-python = ">=3.11"
 readme = "README.md"
 license = { text = "MIT" }
