@@ -23,6 +23,9 @@ def _encode_keyframes(segment: Segment, part: Path, width: int, crf: int, fps: i
         "error",
         "-y",
         "-nostdin",
+        # Drop non-keyframes in the demuxer as well, so they are never read or parsed.
+        "-discard",
+        "nokey",
         "-skip_frame",
         "nokey",
         "-i",
