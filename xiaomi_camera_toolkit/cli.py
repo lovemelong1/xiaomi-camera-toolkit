@@ -36,7 +36,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--frames", type=int, default=int(os.getenv("FRAMES", "30")))
     p.add_argument("--fps", type=int, default=int(os.getenv("FPS", "3")))
     p.add_argument("--width", type=int, default=int(os.getenv("WIDTH", "1280")))
-    p.add_argument("--merge-crf", type=int, default=int(os.getenv("MERGE_CRF", "32")))
+    p.add_argument("--merge-crf", type=int, default=int(os.getenv("MERGE_CRF", "30")))
+    p.add_argument("--merge-width", type=int, default=int(os.getenv("MERGE_WIDTH", "1920")))
     p.add_argument("--delete-source", action="store_true", default=env_bool("DELETE_SOURCE", False))
     p.add_argument("--keep-days", type=int, default=int(os.getenv("KEEP_DAYS")) if os.getenv("KEEP_DAYS") else None)
     p.add_argument("--delete-empty-dirs", action="store_true", default=env_bool("DELETE_EMPTY_DIRS", True))
@@ -131,7 +132,7 @@ def run_once(args: argparse.Namespace) -> int:
                 overwrite=args.overwrite,
                 dry_run=args.dry_run,
                 crf=args.merge_crf,
-                width=args.width,
+                width=args.merge_width,
             ) is not None and ok
         if ok:
             success_days.add(day)

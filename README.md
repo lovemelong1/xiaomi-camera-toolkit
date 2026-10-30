@@ -147,9 +147,20 @@ docker compose down
 
 ## 日录像合并
 
-`MODE=merge-day` 或 `MODE=both` 会把一天的视频片段压成一个 `日期录像/YYYYMM/YYYYMMDD.mp4`。
+`MODE=merge-day` 或 `MODE=both` 会把一天的视频片段合并成 `日期录像/YYYYMM/YYYYMMDD.mp4`。
 
-注意：这个模式需要完整转码，速度取决于 NAS/CPU/硬盘 I/O，通常会比延时摄影慢很多。如果你的录像量很大，建议优先只保留 `MODE=timelapse`。
+小米摄像头录像是 4K HEVC，低功耗 NAS（如 Celeron J1900）无法逐帧解码。因此合并时每个片段只解码关键帧（约每 5~6 秒一张），缩放到 1080p 编码为 H.264，再无损拼接：
+
+- 实测 J1900 一天约 1 小时，输出约 1GB（原始约 25GB）
+- 按 10 帧/秒播放约 57 倍速，一整天约 25 分钟看完，画面自带摄像头时间水印
+- ffmpeg 以 `nice 19` 最低优先级运行，不影响 NAS 上其他服务
+- 需要 ffmpeg 5 以上：ffmpeg 4.2 读不全小米的分片 MP4（Docker 镜像自带的版本满足要求）
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `MERGE_WIDTH` | `1920` | 全天合并输出宽度 |
+| `MERGE_CRF` | `30` | 全天合并画质，越大越小 |
+| `MERGE_WORKERS` | `2` | 同时处理的片段数，J1900 实测 2 最快 |
 
 ## 安全删除逻辑
 
